@@ -28,15 +28,6 @@
       "automerge": false
     },
     {
-      "description": "Overlay version from Pkgfile",
-      "matchFiles": ["Pkgfile"],
-      "matchStrings": [
-        "# renovate: datasource=(?<datasource>.*?) extractVersion=(?<extractVersion>.*?) depName=(?<depName>.*?)\\s+overlay_version:\\s*(?<currentValue>.*?)\\s"
-      ],
-      "groupName": "SBC Overlay",
-      "automerge": false
-    },
-    {
       "description": "Auto-merge minor and patch updates",
       "matchUpdateTypes": ["minor", "patch"],
       "automerge": true,

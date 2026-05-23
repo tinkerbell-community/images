@@ -9,7 +9,6 @@ on:
         type: choice
         options:
           - kernel
-          - overlay
           - installer
           - images
           - all
@@ -18,7 +17,6 @@ on:
       - main
     paths:
       - "Pkgfile"
-      - "config/**.yaml"
       - "patches/**"
   schedule:
     # Run weekly to rebuild components
@@ -37,11 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       pkgfile: ${{ steps.filter.outputs.pkgfile }}
-      kernel: ${{ steps.filter.outputs.kernel }}
-      overlay: ${{ steps.filter.outputs.overlay }}
       installer: ${{ steps.filter.outputs.installer }}
       build-kernel: ${{ steps.decide.outputs.build-kernel }}
-      build-overlay: ${{ steps.decide.outputs.build-overlay }}
       build-installer: ${{ steps.decide.outputs.build-installer }}
       build-images: ${{ steps.decide.outputs.build-images }}
     steps:
@@ -55,13 +50,8 @@ jobs:
           filters: |
             pkgfile:
               - Pkgfile
-            kernel:
-              - config/kernel.yaml
-              - patches/**
-            overlay:
-              - config/overlay.yaml
             installer:
-              - config/installer.yaml
+              - patches/**
 
       - name: Decide what to build
         id: decide
@@ -75,19 +65,13 @@ jobs:
             else
               echo "build-kernel=false" >> $GITHUB_OUTPUT
             fi
-            
-            if [ "$target" == "all" ] || [ "$target" == "overlay" ]; then
-              echo "build-overlay=true" >> $GITHUB_OUTPUT
-            else
-              echo "build-overlay=false" >> $GITHUB_OUTPUT
-            fi
-            
+
             if [ "$target" == "all" ] || [ "$target" == "installer" ]; then
               echo "build-installer=true" >> $GITHUB_OUTPUT
             else
               echo "build-installer=false" >> $GITHUB_OUTPUT
             fi
-            
+
             # Machine image builds
             if [ "$target" == "all" ] || [ "$target" == "images" ]; then
               echo "build-images=true" >> $GITHUB_OUTPUT
@@ -97,43 +81,30 @@ jobs:
           elif [ "${{ github.event_name }}" == "schedule" ]; then
             # Scheduled builds - build everything
             echo "build-kernel=true" >> $GITHUB_OUTPUT
-            echo "build-overlay=true" >> $GITHUB_OUTPUT
             echo "build-installer=true" >> $GITHUB_OUTPUT
             echo "build-images=true" >> $GITHUB_OUTPUT
           else
             # Push event - build based on dependency chain
             pkgfile="${{ steps.filter.outputs.pkgfile }}"
-            kernel="${{ steps.filter.outputs.kernel }}"
-            overlay="${{ steps.filter.outputs.overlay }}"
             installer="${{ steps.filter.outputs.installer }}"
-            
-            # Dependency chain: 
-            # kernel -> overlay -> installer -> images
-            # 
+
+            # Dependency chain:
+            # kernel -> installer -> images
+            #
             # If Pkgfile changes, rebuild everything (version change)
-            # If kernel changes, rebuild kernel, overlay, installer, images
-            # If overlay changes, rebuild overlay, installer, images (RPi-specific)
-            # If installer changes, rebuild installer and images
-            
-            if [ "$pkgfile" == "true" ] || [ "$kernel" == "true" ]; then
+            # If installer patches change, rebuild installer and images
+
+            if [ "$pkgfile" == "true" ]; then
               echo "build-kernel=true" >> $GITHUB_OUTPUT
-              echo "build-overlay=true" >> $GITHUB_OUTPUT
-              echo "build-installer=true" >> $GITHUB_OUTPUT
-              echo "build-images=true" >> $GITHUB_OUTPUT
-            elif [ "$overlay" == "true" ]; then
-              echo "build-kernel=false" >> $GITHUB_OUTPUT
-              echo "build-overlay=true" >> $GITHUB_OUTPUT
               echo "build-installer=true" >> $GITHUB_OUTPUT
               echo "build-images=true" >> $GITHUB_OUTPUT
             elif [ "$installer" == "true" ]; then
               echo "build-kernel=false" >> $GITHUB_OUTPUT
-              echo "build-overlay=false" >> $GITHUB_OUTPUT
               echo "build-installer=true" >> $GITHUB_OUTPUT
               echo "build-images=true" >> $GITHUB_OUTPUT
             else
               # No relevant changes
               echo "build-kernel=false" >> $GITHUB_OUTPUT
-              echo "build-overlay=false" >> $GITHUB_OUTPUT
               echo "build-installer=false" >> $GITHUB_OUTPUT
               echo "build-images=false" >> $GITHUB_OUTPUT
             fi
@@ -183,7 +154,7 @@ jobs:
         with:
           path: |
             ~/.cache/ccache
-          key: kernel-arm64-${{ hashFiles('Pkgfile', 'config/kernel.yaml', 'patches/**') }}
+          key: kernel-arm64-${{ hashFiles('Pkgfile', 'patches/**') }}
           restore-keys: |
             kernel-arm64-
 
@@ -253,81 +224,14 @@ jobs:
           REGISTRY_USERNAME: ${{ steps.config.outputs.username }}
         run: make release-kernel
 
-  # Build overlay
-  build-overlay:
+  # Build installer
+  build-installer:
     runs-on: ubuntu-24.04-arm
     needs: [detect-changes, build-kernel]
     if: |
       always() &&
-      needs.detect-changes.outputs.build-overlay == 'true' &&
-      (needs.build-kernel.result == 'success' || needs.build-kernel.result == 'skipped')
-    outputs:
-      image-digest: ${{ steps.build.outputs.digest }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Configure git
-        run: |
-          git config --global user.name "GitHub Actions"
-          git config --global user.email "actions@github.com"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Get configuration
-        id: config
-        run: |
-          pkgs_version=$(yq '.pkgs_version' Pkgfile)
-          overlay_version=$(yq '.overlay_version' Pkgfile)
-          registry=$(grep "^REGISTRY" Makefile | head -1 | cut -d'=' -f2 | tr -d ' ' | sed 's/?//')
-          username=$(grep "^REGISTRY_USERNAME" Makefile | cut -d'=' -f2 | tr -d ' ' | sed 's/?//')
-
-          echo "pkgs_version=$pkgs_version" >> $GITHUB_OUTPUT
-          echo "overlay_version=$overlay_version" >> $GITHUB_OUTPUT
-          echo "registry=${registry:-ghcr.io}" >> $GITHUB_OUTPUT
-          echo "username=${username:-tinkerbell-community}" >> $GITHUB_OUTPUT
-
-      - name: Set up vendor repositories
-        run: make vendor-all
-
-      - name: Build overlay
-        id: build
-        env:
-          REGISTRY: ${{ steps.config.outputs.registry }}
-          REGISTRY_USERNAME: ${{ steps.config.outputs.username }}
-          DOCKER_BUILDKIT: 1
-          BUILDKIT_PROGRESS: plain
-        run: |
-          make overlay \
-            PLATFORM=linux/arm64 \
-            PUSH=true \
-            PROGRESS=plain
-
-      - name: Release overlay
-        if: success()
-        env:
-          REGISTRY: ${{ steps.config.outputs.registry }}
-          REGISTRY_USERNAME: ${{ steps.config.outputs.username }}
-        run: make release-overlay
-
-  # Build installer
-  build-installer:
-    runs-on: ubuntu-24.04-arm
-    needs: [detect-changes, build-overlay]
-    if: |
-      always() &&
       needs.detect-changes.outputs.build-installer == 'true' &&
-      (needs.build-overlay.result == 'success' || needs.build-overlay.result == 'skipped')
+      (needs.build-kernel.result == 'success' || needs.build-kernel.result == 'skipped')
     outputs:
       image-digest: ${{ steps.build.outputs.digest }}
     steps:
@@ -358,12 +262,10 @@ jobs:
         id: config
         run: |
           talos_version=$(yq '.talos_version' Pkgfile)
-          overlay_version=$(yq '.overlay_version' Pkgfile)
           registry=$(grep "^REGISTRY" Makefile | head -1 | cut -d'=' -f2 | tr -d ' ' | sed 's/?//')
           username=$(grep "^REGISTRY_USERNAME" Makefile | cut -d'=' -f2 | tr -d ' ' | sed 's/?//')
 
           echo "talos_version=$talos_version" >> $GITHUB_OUTPUT
-          echo "overlay_version=$overlay_version" >> $GITHUB_OUTPUT
           echo "registry=${registry:-ghcr.io}" >> $GITHUB_OUTPUT
           echo "username=${username:-tinkerbell-community}" >> $GITHUB_OUTPUT
 
@@ -402,11 +304,6 @@ jobs:
           echo "### Kernel" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
           echo "${{ env.REGISTRY }}/tinkerbell-community/kernel:latest" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Overlay" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          echo "${{ env.REGISTRY }}/tinkerbell-community/sbc-raspberrypi:latest" >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Installer" >> $GITHUB_STEP_SUMMARY
@@ -560,3 +457,4 @@ jobs:
             "${{ env.REGISTRY }}/${{ github.repository }}/talos/nocloud:${TALOS_VERSION}-arm64"
 
           echo "Successfully created multi-arch index: latest"
+
