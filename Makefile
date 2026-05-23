@@ -1,11 +1,6 @@
 # Build Configuration - extracted from Pkgfile
 PKGS_VERSION ?= $(shell yq '.pkgs_version' Pkgfile)
 TALOS_VERSION ?= $(shell yq '.talos_version' Pkgfile)
-SBCOVERLAY_VERSION ?= $(shell yq '.overlay_version' Pkgfile)
-RPI_KERNEL_REF ?= rpi-6.18.y
-
-# Determine major version for patch selection
-TALOS_MAJOR_VERSION = $(shell echo $(TALOS_VERSION) | sed 's/v\([0-9]*\)\.\([0-9]*\)\..*/v\1.\2/')
 
 REGISTRY ?= ghcr.io
 REGISTRY_USERNAME ?= tinkerbell-community
@@ -22,15 +17,14 @@ EXTENSIONS ?= ghcr.io/siderolabs/gvisor:20250505.0@sha256:d7503b59603f030b972ceb
 
 PKG_REPOSITORY = https://github.com/siderolabs/pkgs.git
 TALOS_REPOSITORY = https://github.com/siderolabs/talos.git
-SBCOVERLAY_REPOSITORY = https://github.com/$(REGISTRY_USERNAME)/sbc-raspberrypi.git
 
 VENDOR_DIRECTORY := $(PWD)/vendor
 PATCHES_DIRECTORY := $(PWD)/patches
 
 .PHONY: help clean list-profiles build arm64 amd64
-.PHONY: vendor vendor-clean patches-pkgs patches-talos patches
-.PHONY: kernel overlay installer
-.PHONY: release release-kernel release-overlay release-installer
+.PHONY: vendor vendor-clean patches-pkgs patches
+.PHONY: kernel installer
+.PHONY: release release-kernel release-installer
 .PHONY: download-push-talos
 
 #
@@ -45,21 +39,17 @@ help:
 	@echo ""
 	@echo "=== Advanced Build Targets ==="
 	@echo "  vendor         - Clone repositories required for the build"
-	@echo "  patches        - Apply all patches (kernel + config + modules)"
+	@echo "  patches        - Apply kernel config patch"
 	@echo "  kernel         - Build kernel"
-	@echo "  overlay        - Build Raspberry Pi 5 overlay"
 	@echo "  installer      - Build installer docker image and disk image"
 	@echo "  release        - Tag images with current Git tag (for final release)"
-	@echo ""
-	@echo "=== Configuration ==="
-	@echo "  RPI_KERNEL_REF - Raspberry Pi kernel tag (default: stable_20250428)"
 	@echo ""
 	@echo "=== Maintenance ==="
 	@echo "  clean          - Remove build artifacts and vendor"
 	@echo ""
 	@echo "Examples:"
 	@echo "  make arm64"
-	@echo "  make vendor patches kernel overlay installer"
+	@echo "  make vendor patches kernel installer"
 
 #
 # Checkouts
@@ -73,32 +63,22 @@ $(VENDOR_DIRECTORY)/pkgs:
 $(VENDOR_DIRECTORY)/talos:
 	git clone -c advice.detachedHead=false --branch "$(TALOS_VERSION)" "$(TALOS_REPOSITORY)" "$(VENDOR_DIRECTORY)/talos"
 
-$(VENDOR_DIRECTORY)/sbc-raspberrypi:
-	git clone -c advice.detachedHead=false --branch "$(SBCOVERLAY_VERSION)" "$(SBCOVERLAY_REPOSITORY)" "$(VENDOR_DIRECTORY)/sbc-raspberrypi"
-
 vendor-clean:
 	rm -rf "$(VENDOR_DIRECTORY)/pkgs"
 	rm -rf "$(VENDOR_DIRECTORY)/talos"
-	rm -rf "$(VENDOR_DIRECTORY)/sbc-raspberrypi"
 
 .PHONY: vendor-all
-vendor-all: vendor $(VENDOR_DIRECTORY)/pkgs $(VENDOR_DIRECTORY)/talos $(VENDOR_DIRECTORY)/sbc-raspberrypi
+vendor-all: vendor $(VENDOR_DIRECTORY)/pkgs $(VENDOR_DIRECTORY)/talos
 
 #
 # Patches
 #
-.PHONY: patches-pkgs patches-talos patches
+.PHONY: patches-pkgs patches
 patches-pkgs: $(VENDOR_DIRECTORY)/pkgs
-	@echo "Merging RPI5 kernel config fragment (using yq)..."
-	./scripts/merge-config-yq.sh -c $(VENDOR_DIRECTORY)/pkgs/kernel/build/config-arm64 -y config/kernel.yaml
-	@echo "Updating Raspberry Pi kernel version..."
-	./scripts/update-rpi-kernel.sh $(RPI_KERNEL_REF)
+	@echo "Patching kernel config: CONFIG_BCM2712_MIP=m -> CONFIG_BCM2712_MIP=y"
+	sed -i 's/CONFIG_BCM2712_MIP=m/CONFIG_BCM2712_MIP=y/' $(VENDOR_DIRECTORY)/pkgs/kernel/build/config-arm64
 
-patches-talos: $(VENDOR_DIRECTORY)/talos
-	@echo "Applying module changes for Raspberry Pi 5..."
-	./scripts/apply-module-changes.sh
-
-patches: patches-pkgs patches-talos
+patches: patches-pkgs
 
 PKGS_TAG = $(shell cd $(VENDOR_DIRECTORY)/pkgs && git describe --tag --always --dirty --match v[0-9]\*)
 
@@ -114,25 +94,12 @@ kernel: patches-pkgs
 			CI_ARGS="$(CI_ARGS)" \
 			kernel
 
-#
-# Overlay
-#
-overlay: | $(VENDOR_DIRECTORY)/sbc-raspberrypi
-	cd "$(VENDOR_DIRECTORY)/sbc-raspberrypi" && \
-		$(MAKE) \
-			REGISTRY=$(REGISTRY) USERNAME=$(REGISTRY_USERNAME) IMAGE_TAG=$(SBCOVERLAY_VERSION) PUSH=$(PUSH) \
-			PKGS_PREFIX=$(REGISTRY)/$(REGISTRY_USERNAME) PKGS=$(PKGS_VERSION) \
-			INSTALLER_ARCH=arm64 PLATFORM=$(PLATFORM) \
-			PROGRESS=$(PROGRESS) \
-			CI_ARGS="$(CI_ARGS)" \
-			sbc-raspberrypi
-
 TALOS_TAG = $(shell cd $(VENDOR_DIRECTORY)/talos && git describe --tag --always --dirty --match v[0-9]\*)
 
 #
 # Installer/Image
 #
-installer: patches-talos
+installer: $(VENDOR_DIRECTORY)/talos
 	cd "$(VENDOR_DIRECTORY)/talos" && \
 		$(MAKE) \
 			REGISTRY=$(REGISTRY) USERNAME=$(REGISTRY_USERNAME) PUSH=$(PUSH) \
@@ -153,11 +120,6 @@ release-kernel:
 		docker tag $(REGISTRY)/$(REGISTRY_USERNAME)/kernel:$(PKGS_VERSION) $(REGISTRY)/$(REGISTRY_USERNAME)/kernel:latest && \
 		docker push $(REGISTRY)/$(REGISTRY_USERNAME)/kernel:latest
 
-release-overlay:
-	docker pull $(REGISTRY)/$(REGISTRY_USERNAME)/sbc-raspberrypi:$(SBCOVERLAY_VERSION) && \
-		docker tag $(REGISTRY)/$(REGISTRY_USERNAME)/sbc-raspberrypi:$(SBCOVERLAY_VERSION) $(REGISTRY)/$(REGISTRY_USERNAME)/sbc-raspberrypi:latest && \
-		docker push $(REGISTRY)/$(REGISTRY_USERNAME)/sbc-raspberrypi:latest
-
 release-installer:
 	docker pull $(REGISTRY)/$(REGISTRY_USERNAME)/installer-base:$(TALOS_TAG) && \
 		docker tag $(REGISTRY)/$(REGISTRY_USERNAME)/installer-base:$(TALOS_TAG) $(REGISTRY)/$(REGISTRY_USERNAME)/installer-base:$(TALOS_VERSION) && \
@@ -175,7 +137,7 @@ release-installer:
 		docker tag $(REGISTRY)/$(REGISTRY_USERNAME)/imager:$(TALOS_VERSION) $(REGISTRY)/$(REGISTRY_USERNAME)/imager:latest && \
 		docker push $(REGISTRY)/$(REGISTRY_USERNAME)/imager:latest
 
-release: release-kernel release-overlay release-installer
+release: release-kernel release-installer
 
 #
 # Machine Images
@@ -214,3 +176,4 @@ amd64:
 clean: vendor-clean
 	rm -rf _out/
 	@echo "Build artifacts removed"
+
