@@ -155,6 +155,7 @@ arm64:
 		--base-installer $(REGISTRY)/$(REGISTRY_USERNAME)/installer:$(TALOS_VERSION) \
 		--extension ghcr.io/siderolabs/iscsi-tools:v0.2.0 \
 		--extension ghcr.io/siderolabs/util-linux-tools:2.41.2 \
+		--kernel-arg console=ttyAMA10 \
 		--disk-size 1306902528
 
 amd64:

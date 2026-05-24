@@ -22,6 +22,7 @@ INITRAMFS_PATH=""
 BASE_INSTALLER=""
 BOOT_LOADER=""
 declare -a SYSTEM_EXTENSIONS=()
+declare -a KERNEL_ARGS=()
 
 usage() {
   cat <<EOF
@@ -50,6 +51,9 @@ OPTIONS:
   --boot-loader NAME           Boot loader name (grub|none|sd-boot|dual-boot)
   
   -e, --extension REF          System extension (image ref or tarball)
+                               Can be specified multiple times
+  
+  -k, --kernel-arg ARG         Extra kernel argument (e.g. console=ttyAMA10)
                                Can be specified multiple times
   
   -h, --help                   Show this help
@@ -93,6 +97,7 @@ while [[ $# -gt 0 ]]; do
     --base-installer) BASE_INSTALLER="$2"; shift 2 ;;
     --boot-loader) BOOT_LOADER="$2"; shift 2 ;;
     -e|--extension) SYSTEM_EXTENSIONS+=("$2"); shift 2 ;;
+    -k|--kernel-arg) KERNEL_ARGS+=("$2"); shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Error: Unknown option: $1" >&2; usage; exit 1 ;;
   esac
@@ -179,6 +184,17 @@ overlay:
     PROFILE_YAML="${PROFILE_YAML}
     imageRef: ${OVERLAY_IMAGE}"
   fi
+fi
+
+# Add customization section if kernel args are specified
+if [[ ${#KERNEL_ARGS[@]} -gt 0 ]]; then
+  PROFILE_YAML="${PROFILE_YAML}
+customization:
+  extraKernelArgs:"
+  for arg in "${KERNEL_ARGS[@]}"; do
+    PROFILE_YAML="${PROFILE_YAML}
+    - ${arg}"
+  done
 fi
 
 PROFILE_YAML="${PROFILE_YAML}
