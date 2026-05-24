@@ -153,7 +153,7 @@ arm64:
 		--version $(TALOS_VERSION) \
 		--imager $(REGISTRY)/$(REGISTRY_USERNAME)/imager \
 		--base-installer $(REGISTRY)/$(REGISTRY_USERNAME)/installer:$(TALOS_VERSION) \
-		--boot-loader grub \
+		--boot-loader systemd-boot \
 		--extension ghcr.io/siderolabs/iscsi-tools:v0.2.0 \
 		--extension ghcr.io/siderolabs/util-linux-tools:2.41.2 \
 		--disk-size 1306902528
