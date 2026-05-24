@@ -22,7 +22,7 @@ VENDOR_DIRECTORY := $(PWD)/vendor
 PATCHES_DIRECTORY := $(PWD)/patches
 
 .PHONY: help clean list-profiles build arm64 amd64
-.PHONY: vendor vendor-clean patches-pkgs patches
+.PHONY: vendor vendor-clean patches-pkgs patches-talos patches
 .PHONY: kernel installer
 .PHONY: release release-kernel release-installer
 .PHONY: download-push-talos
@@ -73,12 +73,15 @@ vendor-all: vendor $(VENDOR_DIRECTORY)/pkgs $(VENDOR_DIRECTORY)/talos
 #
 # Patches
 #
-.PHONY: patches-pkgs patches
 patches-pkgs: $(VENDOR_DIRECTORY)/pkgs
 	@echo "Patching kernel config: CONFIG_BCM2712_MIP=m -> CONFIG_BCM2712_MIP=y"
 	sed -i 's/CONFIG_BCM2712_MIP=m/CONFIG_BCM2712_MIP=y/' $(VENDOR_DIRECTORY)/pkgs/kernel/build/config-arm64
 
-patches: patches-pkgs
+patches-talos: $(VENDOR_DIRECTORY)/talos
+	@echo "Removing irq-bcm2712-mip.ko from modules list (CONFIG_BCM2712_MIP is now built-in, not a module)"
+	sed -i '/kernel\/drivers\/irqchip\/irq-bcm2712-mip\.ko/d' $(VENDOR_DIRECTORY)/talos/hack/modules-arm64.txt
+
+patches: patches-pkgs patches-talos
 
 PKGS_TAG = $(shell cd $(VENDOR_DIRECTORY)/pkgs && git describe --tag --always --dirty --match v[0-9]\*)
 
@@ -99,7 +102,7 @@ TALOS_TAG = $(shell cd $(VENDOR_DIRECTORY)/talos && git describe --tag --always 
 #
 # Installer/Image
 #
-installer: $(VENDOR_DIRECTORY)/talos
+installer: $(VENDOR_DIRECTORY)/talos patches-talos
 	cd "$(VENDOR_DIRECTORY)/talos" && \
 		$(MAKE) \
 			REGISTRY=$(REGISTRY) USERNAME=$(REGISTRY_USERNAME) PUSH=$(PUSH) \
