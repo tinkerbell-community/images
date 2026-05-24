@@ -157,6 +157,7 @@ arm64:
 		--extension ghcr.io/siderolabs/util-linux-tools:2.41.2 \
 		--kernel-arg console=tty0 \
 		--kernel-arg console=ttyAMA10,115200 \
+		--kernel-arg talos.dashboard.console=ttyAMA10 \
 		--disk-size 1306902528
 
 amd64:
