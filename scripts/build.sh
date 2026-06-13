@@ -21,7 +21,10 @@ KERNEL_PATH=""
 INITRAMFS_PATH=""
 BASE_INSTALLER=""
 BOOT_LOADER=""
+MACHINE_CONFIG_PATH=""
 declare -a SYSTEM_EXTENSIONS=()
+declare -a EXTRA_KERNEL_ARGS=()
+declare -a META_CONTENTS=()
 
 usage() {
   cat <<EOF
@@ -51,6 +54,12 @@ OPTIONS:
   
   -e, --extension REF          System extension (image ref or tarball)
                                Can be specified multiple times
+  
+  --extra-kernel-arg ARG       Extra kernel argument for customization
+                               Can be specified multiple times
+  --meta-content KEY=VALUE     Meta content key-value pair
+                               Can be specified multiple times
+  --machine-config PATH        Path to embedded machine configuration file
   
   -h, --help                   Show this help
 
@@ -93,6 +102,9 @@ while [[ $# -gt 0 ]]; do
     --base-installer) BASE_INSTALLER="$2"; shift 2 ;;
     --boot-loader) BOOT_LOADER="$2"; shift 2 ;;
     -e|--extension) SYSTEM_EXTENSIONS+=("$2"); shift 2 ;;
+    --extra-kernel-arg) EXTRA_KERNEL_ARGS+=("$2"); shift 2 ;;
+    --meta-content) META_CONTENTS+=("$2"); shift 2 ;;
+    --machine-config) MACHINE_CONFIG_PATH="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Error: Unknown option: $1" >&2; usage; exit 1 ;;
   esac
@@ -178,6 +190,43 @@ overlay:
   else
     PROFILE_YAML="${PROFILE_YAML}
     imageRef: ${OVERLAY_IMAGE}"
+  fi
+fi
+
+# Add customization section if needed
+if [[ ${#EXTRA_KERNEL_ARGS[@]} -gt 0 || ${#META_CONTENTS[@]} -gt 0 || -n "${MACHINE_CONFIG_PATH}" ]]; then
+  PROFILE_YAML="${PROFILE_YAML}
+customization:"
+  
+  # Extra kernel args
+  if [[ ${#EXTRA_KERNEL_ARGS[@]} -gt 0 ]]; then
+    PROFILE_YAML="${PROFILE_YAML}
+  extraKernelArgs:"
+    for arg in "${EXTRA_KERNEL_ARGS[@]}"; do
+      PROFILE_YAML="${PROFILE_YAML}
+    - ${arg}"
+    done
+  fi
+  
+  # Meta contents
+  if [[ ${#META_CONTENTS[@]} -gt 0 ]]; then
+    PROFILE_YAML="${PROFILE_YAML}
+  meta:"
+    for meta in "${META_CONTENTS[@]}"; do
+      # Split key=value
+      key="${meta%%=*}"
+      value="${meta#*=}"
+      PROFILE_YAML="${PROFILE_YAML}
+    - key: ${key}
+      value: ${value}"
+    done
+  fi
+  
+  # Embedded machine configuration
+  if [[ -n "${MACHINE_CONFIG_PATH}" ]]; then
+    PROFILE_YAML="${PROFILE_YAML}
+  embeddedMachineConfiguration:
+    path: ${MACHINE_CONFIG_PATH}"
   fi
 fi
 
